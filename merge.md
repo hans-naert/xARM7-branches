@@ -1,128 +1,165 @@
-# Branches samenvoegen
+# Stappenplan: branches samenvoegen
 
-We maken een nieuwe integratiebranch vanaf `Senne`. Daarna voegen we
-achtereenvolgens `brighten`, `Xbox-controller-integratie` en `main` toe.
-De oorspronkelijke branches blijven bestaan.
+Met dit stappenplan maak je één nieuwe integratiebranch vanaf `Senne` en voeg je daar achtereenvolgens `brighten`, `Xbox-controller-integratie` (inclusief `keano`) en `main` aan toe. De oorspronkelijke branches blijven daarbij ongewijzigd bestaan.
 
-Voer de commando's uit in de **VS Code-terminal met PowerShell**. Start in de
-map `branches` en open de map `Senne` in VS Code:
+> **Zie ook:** [branches.md](branches.md) voor een overzicht van wat elke branch bevat, en [feedback.md](main/feedback.md) voor aandachtspunten bij de integratie.
 
-```powershell
-cd .\Senne
-code .
+## Overzicht van de volgorde
+
+```mermaid
+flowchart LR
+    S["Start vanaf Senne<br/>nieuwe integratiebranch"]
+    B["+ brighten<br/>merge & test"]
+    X["+ Xbox-controller-integratie<br/>(bevat keano)<br/>merge & test"]
+    M["+ main<br/>(bevat feedback.md)<br/>merge & test"]
+    PR["Push & Pull Request<br/>naar main"]
+
+    S --> B --> X --> M --> PR
 ```
 
-Controleer bij **Source Control** in VS Code of er geen niet-opgeslagen
-wijzigingen zijn. Bewaar bestaande wijzigingen eerst.
+## Voorbereiding
 
-## 1. Integratiebranch maken
+Voer alle commando's uit in de **VS Code-terminal met PowerShell**.
 
-Haal de laatste versie van `Senne` op en maak daarvan een nieuwe branch:
+1. Start in de map `branches` en open de submodule `Senne` in VS Code:
+
+   ```powershell
+   cd .\Senne
+   code .
+   ```
+
+2. Open **Source Control** in VS Code en controleer of er geen niet-opgeslagen of niet-gecommitte wijzigingen openstaan. Bewaar of commit bestaande wijzigingen eerst.
+
+> **Hoe werkt `FETCH_HEAD`?**
+> In de stappen hieronder gebruik je telkens `git fetch origin <branch>` gevolgd door `git merge ... FETCH_HEAD`. `FETCH_HEAD` verwijst altijd naar de versie die je met het **laatste** `git fetch`-commando hebt opgehaald. Voer `fetch` en `merge` dus altijd direct na elkaar uit.
+
+---
+
+## Stap 1: Integratiebranch aanmaken
+
+Haal de nieuwste versie van `Senne` op en maak daar een nieuwe integratiebranch vanaf:
 
 ```powershell
 git fetch origin Senne
 git switch -c integratie-senne-brighten-xbox FETCH_HEAD
 ```
 
-`FETCH_HEAD` is de versie die met het vorige `git fetch`-commando is
-opgehaald. Gebruik bij elke volgende merge dus onmiddellijk de bijbehorende
-`fetch` en `merge` na elkaar.
+---
 
-## 2. Brighten toevoegen
+## Stap 2: `brighten` samenvoegen
+
+### Commando's
 
 ```powershell
 git fetch origin brighten
 git merge --no-ff --no-commit FETCH_HEAD
 ```
 
-Bekijk de wijzigingen en eventuele conflicten via **Source Control** in
-VS Code. Vergelijk vooral `dambord_move.py`, `dambord_setup.py` en
-`draughts_board_node.py`. Gebruik de merge-editor om conflicten op te lossen
-en stage de opgeloste bestanden in Source Control.
+### Waarop letten
 
-Controleer ook de automatisch samengevoegde wijzigingen. Rond daarna de
-merge af met:
+1. Bekijk alle wijzigingen en eventuele conflicten in **Source Control** in VS Code.
+2. Vergelijk in het bijzonder deze gedeelde bestanden:
+   - `dambord_move.py`
+   - `dambord_setup.py`
+   - `draughts_board_node.py`
+3. Los conflicten op met de **Merge Editor** en **stage** de opgeloste bestanden.
+4. Loop ook automatisch samengevoegde bestanden na voordat je afrondt.
+5. Rond de merge af (niet nodig als Git meldt dat alles al up-to-date is):
 
-```powershell
-git merge --continue
-```
+   ```powershell
+   git merge --continue
+   ```
 
-Als Git meldt dat alles al up-to-date is, is deze laatste stap niet nodig.
+### Testen in simulatie
 
-### Testen
-
-Bouw de container en start de simulatie zonder robot-IP:
+Bouw de Docker-container en start de planner in simulatiemodus (zonder robot-IP):
 
 ```powershell
 docker compose build
 docker compose run --rm xarm7-ctl planner
 ```
 
-Controleer in simulatie de bordopstelling, bewegingen en gripper. Noteer wat
-werkt en wat nog niet werkt voordat je verdergaat.
+Controleer in simulatie de **bordopstelling**, **armbewegingen** en **grijper**. Noteer wat werkt en wat nog problemen geeft voordat je naar stap 3 gaat.
 
-## 3. Xbox toevoegen
+---
+
+## Stap 3: `Xbox-controller-integratie` samenvoegen
+
+### Commando's
 
 ```powershell
 git fetch origin Xbox-controller-integratie
 git merge --no-ff --no-commit FETCH_HEAD
 ```
 
-Bekijk en beoordeel de wijzigingen opnieuw in **Source Control**. Los
-eventuele conflicten op, stage de bestanden en rond de merge af:
+### Waarop letten
 
-```powershell
-git merge --continue
-```
+1. Beoordeel de wijzigingen in **Source Control**, los conflicten op en stage de bestanden.
+2. Rond de merge af:
 
-De Xbox-branch bevat ook de eerdere `keano`-commits. Controleer of dat nog zo
-is als de branches intussen veranderd zijn. Let op de dubbele
-gripperargumenten in `entrypoint.sh` en test het resultaat opnieuw in
-simulatie. Test ook het stoppen van de controller als die beschikbaar is.
+   ```powershell
+   git merge --continue
+   ```
 
-## 4. Main toevoegen
+3. Controleer specifiek:
+   - **Commits uit `keano`:** de Xbox-branch bevat normaal ook het eerdere werk uit `keano`. Controleer of dat nog klopt als de branches intussen zijn gewijzigd.
+   - **`entrypoint.sh`:** let op dubbele grijperargumenten.
+4. Herhaal de simulatietest uit stap 2. Test ook het netjes stoppen van de Xbox-controller als die beschikbaar is.
+
+---
+
+## Stap 4: `main` samenvoegen
+
+### Commando's
 
 ```powershell
 git fetch origin main
 git merge --no-ff --no-commit FETCH_HEAD
 ```
 
-Bekijk de wijzigingen in **Source Control**, los eventuele conflicten op en
-stage de bestanden. Rond de merge af:
+### Waarop letten
 
-```powershell
-git merge --continue
-```
+1. Beoordeel de wijzigingen in **Source Control**, los conflicten op en stage de bestanden.
+2. Rond de merge af:
 
-Behoud ook [feedback.md](main/feedback.md) en bespreek de feedback. Herhaal
-de simulatietests. Fysieke robottests gebeuren pas na een afzonderlijke
-veiligheidsbeoordeling en onder toezicht.
+   ```powershell
+   git merge --continue
+   ```
 
-## 5. Review en merge naar main
+3. Behoud [`feedback.md`](main/feedback.md) en bespreek de openstaande feedbackpunten met het team.
+4. Herhaal de simulatietests.
 
-Als de integratie getest is en het team akkoord gaat, publiceer je de branch:
+> **Waarschuwing:** Voer geen tests uit op de fysieke robot zonder voorafgaande veiligheidsbeoordeling en toezicht.
 
-```powershell
-git push -u origin integratie-senne-brighten-xbox
-```
+---
 
-Maak op GitHub een pull request van `integratie-senne-brighten-xbox` naar
-`main`. Beschrijf daarin de uitgevoerde tests en bekende problemen. Na review
-en goedkeuring kan het team de pull request mergen.
+## Stap 5: Publiceren, review en merge naar `main`
 
-Als `main` ondertussen veranderd is, herhaal dan stap 4 en de relevante tests
-vóór de definitieve merge.
+Als alle simulatietests geslaagd zijn en het team akkoord gaat:
 
-## Een merge annuleren
+1. Push de integratiebranch naar GitHub:
 
-Wil je een **nog niet afgeronde** merge annuleren:
+   ```powershell
+   git push -u origin integratie-senne-brighten-xbox
+   ```
+
+2. Maak op GitHub een **Pull Request** van `integratie-senne-brighten-xbox` naar `main`.
+3. Vermeld in de beschrijving welke tests zijn uitgevoerd en welke problemen eventueel nog openstaan.
+4. Laat de Pull Request reviewen en goedkeuren voordat je mergt.
+
+> **Tip:** Is `main` intussen bijgewerkt terwijl jullie werkten? Herhaal dan **stap 4** en de relevante simulatietests vóór de definitieve merge.
+
+---
+
+## Noodrem: een lopende merge annuleren
+
+Loopt een **nog niet afgeronde** merge vast en wil je opnieuw beginnen? Annuleer dan alleen de huidige merge:
 
 ```powershell
 git merge --abort
 ```
 
-Bewaar eerst eventuele wijzigingen die je tijdens die merge wilt behouden.
-Eerdere afgeronde merges blijven bestaan.
+- Bewaar eerst eventuele handmatige aanpassingen die je niet kwijt wilt.
+- Eerder afgeronde merges (stappen die al met `git merge --continue` zijn bevestigd) blijven gewoon bestaan.
 
-De bovenliggende repository kan na het wisselen van branch aangeven dat de
-`Senne`-submodule gewijzigd is. Pas die verwijzing alleen bewust aan.
+> **Let op (submodules):** Doordat je in de map `Senne` van branch wisselt, kan de bovenliggende `branches`-repository melden dat de `Senne`-submodule is gewijzigd. Pas die submoduleverwijzing alleen bewust aan.

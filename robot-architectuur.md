@@ -1,96 +1,96 @@
-# Architectuur van de xArm7-omgeving
+# Architectuur van de xArm7-omgeving (`brighten`)
 
-Dit schema beschrijft de configuratie van de **branch `brighten`**, op basis
-van [`docker-compose.yml`](brighten/docker-compose.yml),
-[`Dockerfile`](brighten/Dockerfile) en
-[`entrypoint.sh`](brighten/entrypoint.sh). Welke ROS-processen effectief
-draaien, hangt af van de gekozen opstartmodus.
+Dit document geeft een overzicht van hoe Docker, ROS 2, MoveIt, RViz en de Python-scripts samenwerken in de **`brighten`-branch**, op basis van [`docker-compose.yml`](brighten/docker-compose.yml), [`Dockerfile`](brighten/Dockerfile) en [`entrypoint.sh`](brighten/entrypoint.sh).
 
-## Overzicht
+> **Zie ook:**
+> - [robot-aansturing.md](robot-aansturing.md) voor de exacte ROS-services en bewegingsstroom in `dambord_move.py`.
+> - [ros-begrippen.md](ros-begrippen.md) voor uitleg over ROS 2, DDS, workspaces en overlays.
+
+---
+
+## 1. Overzichtsschema
 
 ```mermaid
 flowchart LR
     Gebruiker["Gebruiker<br/>VS Code en terminal"]
     Scherm["Grafische omgeving<br/>X11 / WSLg"]
-    Robot["Fysieke xArm7<br/>optioneel"]
+    Robot["Fysieke xArm7<br/>(optioneel)"]
 
-    subgraph Host["Computer: Docker-host / WSL2"]
-        Bestanden["Projectbestanden<br/>src, scene_objects,<br/>packages en tutorials"]
+    subgraph Host["Hostcomputer (Docker-host / WSL2)"]
+        Bestanden["Projectmappen<br/>src, scene_objects,<br/>packages, tutorials"]
         Overlay["Docker-volume<br/>overlay_ws"]
         Input["Controllerapparaten<br/>/dev/input"]
 
         subgraph Container["Eén Compose-container: xarm7-ctl"]
             Launch["entrypoint.sh<br/>start gekozen launch"]
             App["Python-script<br/>bijv. dambord_move.py"]
-            ROS["ROS 2<br/>services, topics en actions"]
-            Planner["xArm planner / MoveIt<br/>indien gestart"]
+            ROS["ROS 2-communicatie<br/>topics, services, actions"]
+            Planner["xArm planner / MoveIt<br/>(indien gestart)"]
             Scene["MoveIt Planning Scene"]
-            Driver["xArm-driver<br/>bij fysieke modus"]
-            Sim["Gesimuleerde arm en controllers<br/>bij simulatiemodus"]
+            Driver["xArm-driver<br/>(alleen fysieke modus)"]
+            Sim["Gesimuleerde arm & controllers<br/>(alleen simulatiemodus)"]
             RViz["RViz<br/>visualisatie"]
         end
     end
 
-    Gebruiker -->|"start container / opent shell"| Launch
-    Gebruiker -->|"start script en geeft invoer"| App
+    Gebruiker -->|"start container / shell"| Launch
+    Gebruiker -->|"start script & invoer"| App
     Bestanden <-->|"bind mounts"| App
-    Bestanden -->|"scene_objects"| Scene
+    Bestanden -->|"3D-modellen (STL)"| Scene
     Overlay <-->|"gebouwde ROS-packages"| ROS
     Input -.->|"device mount, indien gebruikt"| App
-    Launch -->|"start ROS-onderdelen"| Planner
-    Launch -.->|"afhankelijk van modus"| Driver
-    Launch -.->|"afhankelijk van modus"| Sim
+    Launch -->|"start ROS-nodes"| Planner
+    Launch -.->|"fysieke modus"| Driver
+    Launch -.->|"simulatiemodus"| Sim
     App <-->|"ROS-berichten"| ROS
     Planner <-->|"ROS-berichten"| ROS
     Scene <--> Planner
     Driver <-->|"ROS-berichten"| ROS
     Sim <-->|"ROS-berichten"| ROS
-    RViz <-->|"robotstatus en scene"| ROS
+    RViz <-->|"robotstatus & scene"| ROS
     RViz -->|"grafische uitvoer"| Scherm
-    Driver <-->|"netwerkverbinding bij fysieke modus"| Robot
+    Driver <-->|"netwerk (fysieke modus)"| Robot
 ```
 
-Het schema toont de planner-, driver- en simulatieonderdelen samen om hun
-plaats duidelijk te maken. Dat betekent **niet** dat ze altijd allemaal
-tegelijk actief zijn. De fysieke robot en de gesimuleerde arm zijn
-alternatieven voor de gekozen launch. RViz is een visualisatie; het
-Python-script en de ROS-onderdelen sturen de beweging aan.
+### Hoe lees je dit schema?
 
-## Containers en communicatie
+- **Eén container, meerdere processen:** Docker Compose definieert maar **één service** (`xarm7-ctl`). Alle blokken binnen het kader `Eén Compose-container: xarm7-ctl` zijn dus processen of ROS-nodes binnen dezelfde container, geen aparte containers.
+- **Simulatie en fysieke robot zijn alternatieven:** Ze staan samen in het schema om hun plek te tonen, maar draaien niet tegelijk. Welke onderdelen actief zijn hangt af van de gekozen opstartmodus in `entrypoint.sh`.
+- **RViz visualiseert alleen de toestand:** Het Python-script en de ROS-onderdelen sturen de bewegingen aan; RViz toont wat er via ROS wordt gepubliceerd.
 
-- De Compose-configuratie definieert momenteel **één service**:
-  `xarm7-ctl`. De blokken in de container zijn processen of ROS-onderdelen,
-  geen afzonderlijke Compose-containers.
-- Binnen die omgeving communiceren ROS 2-onderdelen via **topics, services
-  en actions**. Zo vraagt het script bijvoorbeeld een planning aan en leest
-  het gewrichtstoestanden. Zie het
-  [bewegingsschema](robot-aansturing.md) voor de specifieke interfaces.
-- De container is ingesteld met `network_mode: host` en `ipc: host`.
-  De precieze betekenis van hostnetwerk hangt af van de Docker-omgeving,
-  zeker bij Docker Desktop en WSL2.
-- De configuratie zet `ROS_DOMAIN_ID=42` en `ROS_LOCALHOST_ONLY=1`.
-  Een extra ROS-container kan daarom niet zomaar als werkend worden
-  verondersteld: controleer netwerk, ROS-discovery en domeininstellingen in
-  de gebruikte omgeving. Er is nu geen tweede applicatiecontainer
-  gedefinieerd in Compose.
-- Bij fysieke aansturing moet de xArm-driver de robotcontroller via het
-  netwerk kunnen bereiken. Bij simulatie is die verbinding niet nodig.
+---
 
-## Bestanden en scherm
+## 2. Belangrijke Docker- en ROS-instellingen
 
-De projectmappen worden in de container gekoppeld: onder meer `src` voor de
-scripts, `scene_objects` voor modellen en `packages` en `tutorials` voor
-ROS-packages. Het Docker-volume `overlay_ws` bewaart de gebouwde overlay.
-`/dev/input` is gekoppeld voor invoerapparaten indien gebruikt.
+| Instelling | Waarde | Betekenis & aandachtspunt |
+| --- | --- | --- |
+| **Compose-service** | `xarm7-ctl` | De enige gedefinieerde applicatiecontainer in `docker-compose.yml`. |
+| **Netwerk & IPC** | `network_mode: host`, `ipc: host` | Deelt de netwerk- en IPC-laag van de Docker-host. Let op: bij Docker Desktop op Windows/WSL2 gedraagt hostnetwerk zich anders dan op native Linux. |
+| **ROS-domein** | `ROS_DOMAIN_ID=42` | Scheidt deze ROS 2-omgeving van andere ROS-netwerken op hetzelfde systeem. |
+| **Lokale ontdekking** | `ROS_LOCALHOST_ONLY=1` | Beperkt ROS-discovery tot localhost. Een eventuele tweede ROS-container kan dus niet zonder controle van netwerk, discovery en domeininstellingen met deze container communiceren. |
+| **Netwerk naar xArm7** | Robot-IP *(alleen fysiek)* | In fysieke modus moet de `xArm-driver` de robotcontroller over het netwerk kunnen bereiken. Voor simulatie is dit niet nodig. |
+| **Rechten** | `privileged: true` + `/dev/input` | Geeft ruime hosttoegang (o.a. voor invoerapparaten zoals controllers). Dit is de huidige configuratie, niet per se vereist voor elk scenario. |
 
-RViz draait in de container en gebruikt de gekoppelde grafische omgeving
-voor weergave op het scherm. De Python-scripts worden doorgaans vanuit een
-shell in de container gestart; het starten van de planner alleen start niet
-automatisch een damzet.
+---
 
-De container is als `privileged` geconfigureerd en krijgt toegang tot
-`/dev/input`. Dit zijn ruime toegangsrechten; het schema impliceert niet dat
-ze voor elke toepassing noodzakelijk zijn.
+## 3. Gekoppelde mappen, volumes en scherm
 
-Open de Markdown-voorvertoning in VS Code met `Ctrl+Shift+V` om het
-Mermaid-schema te bekijken.
+| Koppeling | Type | Doel |
+| --- | --- | --- |
+| `src` | Bind mount | Bevat de Python-scripts (zoals `dambord_move.py`), direct bewerkbaar vanaf de host. |
+| `scene_objects` | Bind mount | Bevat 3D-modellen (STL) voor onder meer het dambord en de schijven. |
+| `packages` en `tutorials` | Bind mount | Extra ROS-packages en voorbeeldmateriaal. |
+| `overlay_ws` | Docker-volume | Bewaart de gecompileerde ROS-overlay zodat packages niet telkens opnieuw gebouwd hoeven te worden. |
+| `/dev/input` | Device mount | Stelt aangesloten controllers/invoerapparaten beschikbaar in de container. |
+| X11 / WSLg | Grafische koppeling | Zorgt dat het RViz-venster vanuit de container op je computerscherm verschijnt. |
+
+---
+
+## 4. Typische werkwijze bij het opstarten
+
+1. Start de container met de gewenste modus (bijvoorbeeld de planner in simulatie via `docker compose run --rm xarm7-ctl planner`).
+2. Open een aparte shell in dezelfde container om het Python-script (zoals `dambord_move.py`) handmatig te starten.
+
+> **Let op:** Het opstarten van de planner alleen start nog **geen** dambordscript en voert dus nog geen damzetten uit.
+
+*(Tip: druk op `Ctrl+Shift+V` in VS Code om het Mermaid-diagram in Markdown Preview te bekijken.)*

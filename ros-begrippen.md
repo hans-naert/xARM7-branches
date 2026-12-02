@@ -1,161 +1,99 @@
 # ROS 2-begrippen voor de xArm7
 
-Dit document legt de belangrijkste begrippen uit aan de hand van de
-**`brighten`-branch**. Zie ook het
-[architectuurschema](robot-architectuur.md) en het
-[bewegingsschema](robot-aansturing.md).
+Deze gids legt de belangrijkste ROS 2-begrippen uit met concrete voorbeelden uit de **`brighten`-branch**.
 
-## ROS 2
+> **Zie ook:** [robot-architectuur.md](robot-architectuur.md) (Docker & processtructuur), [robot-aansturing.md](robot-aansturing.md) (bewegingsschema) en [robot-begrippen.md](robot-begrippen.md) (kinematica).
 
-**ROS 2** is een framework waarmee onderdelen van een robottoepassing
-gegevens en opdrachten kunnen uitwisselen. Het is geen besturingssysteem
-voor de robot. In dit project draait ROS 2 Humble in een Docker-container.
+---
 
-## Node
+## 1. Basisbouwstenen
 
-Een **node** is een deelnemer aan het ROS-netwerk, bijvoorbeeld voor
-besturing, planning of visualisatie. Eén programma kan een of meerdere nodes
-bevatten.
+### ROS 2
+**ROS 2** (*Robot Operating System 2*) is geen besturingssysteem, maar een communicatie- en softwareframework waarmee losse robotonderdelen (zoals een script, planner, driver en visualisatie) gegevens en opdrachten kunnen uitwisselen. In dit project draait **ROS 2 Humble** in een Docker-container.
 
-In [`dambord_move.py`](brighten/src/dambord_move.py) maakt `rclpy` een node
-met de naam `dambord_move` aan. Die node gebruikt onder meer services en
-ontvangt gewrichtstoestanden.
+### Node
+Een **node** is een zelfstandige deelnemer in het ROS-netwerk met een duidelijke taak (bijvoorbeeld aansturen, plannen of visualiseren). Eén Python-programma kan één of meerdere nodes aanmaken.
+- *Voorbeeld:* [`dambord_move.py`](brighten/src/dambord_move.py) maakt via `rclpy` een node met de naam `dambord_move` aan die gewrichtsstanden leest en services aanroept.
 
-## Topic, publisher en subscriber
+### Berichten en interfaces (types)
+Alle gegevensuitwisseling gebruikt vastgelegde **types** die bepalen welke velden een bericht bevat.
+- Zo bevat een `JointState`-bericht lijsten met gewrichtsnamen en bijbehorende posities.
+- Services en actions hebben aparte types voor vraag/doel, tussentijdse feedback en antwoord.
 
-Een **topic** is een kanaal voor een stroom berichten. Een **publisher**
-publiceert berichten; een **subscriber** ontvangt berichten van een topic.
-Verzender en ontvanger hoeven elkaar niet rechtstreeks aan te spreken.
+---
 
-Voorbeeld: het bewegingsscript leest de gewrichtshoeken via
-`/xarm/joint_states` als dat topic beschikbaar is, anders via
-`/joint_states`. De berichten bevatten onder meer namen en posities van
-gewrichten. De scriptlogica gebruikt die gegevens om de huidige armstand
-te bepalen.
+## 2. Communicatiepatronen: Topic, Service en Action
 
-## Service, request en response
+ROS 2 biedt drie manieren waarop nodes met elkaar praten. Kies het juiste patroon op basis van het soort communicatie:
 
-Een **service** is geschikt voor een vraag met een antwoord. Een client
-stuurt een **request** en krijgt een **response** terug van de service.
+| Patroon | Hoe werkt het? | Wanneer gebruiken? | Voorbeeld in `brighten` |
+| --- | --- | --- | --- |
+| **Topic** | Doorlopende datastroom (*publisher* → *subscriber*). Zender en ontvanger hoeven elkaar niet te kennen. | Sensordata en statusupdates die continu binnenkomen. | `/xarm/joint_states` of `/joint_states` (actuele gewrichtshoeken). |
+| **Service** | Eenmalige vraag met antwoord (*request* → *response*). | Korte opdrachten of gegevens opvragen/wijzigen. | `/xarm_joint_plan`, `/xarm_exec_plan`, `/apply_planning_scene`, `/xarm/set_servo_angle`. |
+| **Action** | Langlopende opdracht met doel (*goal*), tussentijdse *feedback*, *result* en optie om te annuleren. | Bewegingen of taken die meerdere seconden kunnen duren. | `/xarm_gripper_traj_controller/follow_joint_trajectory` (grijpertraject). |
 
-Voorbeelden in het script:
+### Concrete voorbeelden uit `dambord_move.py`
 
-- `/xarm_joint_plan`: vraag een planning naar doelgewrichtshoeken.
-- `/xarm_exec_plan`: vraag de uitvoering van een gepland traject.
-- `/get_planning_scene` en `/apply_planning_scene`: lees of wijzig de
-  MoveIt-planning scene.
-- `/xarm/set_servo_angle`: stuur doelgewrichtshoeken naar de xArm-service.
+- **Topics (subscriber):** Het script luistert naar `/xarm/joint_states` als dat topic bestaat, en valt anders terug op `/joint_states`, om steeds de actuele armstand te kennen.
+- **Services (client):**
+  - `/xarm_joint_plan`: vraagt de planner om een traject naar doelgewrichtshoeken.
+  - `/xarm_exec_plan`: laat een eerder gepland traject uitvoeren.
+  - `/get_planning_scene` en `/apply_planning_scene`: lezen of wijzigen objecten in de MoveIt-planning scene.
+  - `/xarm/set_servo_angle`: stuurt doelgewrichtshoeken rechtstreeks naar de xArm-service.
+  *(Let op: dit zijn de interfaces die deze toepassing gebruikt; ze zijn niet allemaal universele MoveIt-standaardnamen.)*
+- **Actions (client):** Als de eerdere grijperinterfaces ontbreken, stuurt de code een trajectdoel naar `/xarm_gripper_traj_controller/follow_joint_trajectory`.
 
-Deze namen zijn interfaces die deze toepassing gebruikt; het zijn niet
-allemaal algemene standaardservices van MoveIt.
+---
 
-## Action
+## 3. Ruimte, beweging en visualisatie
 
-Een **action** is bedoeld voor opdrachten die langer kunnen duren. Een
-client stuurt een doel (*goal*); de server kan feedback en uiteindelijk
-een resultaat teruggeven. Een action kan ook annulering ondersteunen.
+### TF en referentieframes
+Een **frame** is een 3D-assenstelsel, bijvoorbeeld de robotbasis (`link_base`) of het middelpunt van de grijper (`link_tcp`). Een coördinaat `(x, y, z)` heeft alleen betekenis als bekend is ten opzichte van welk frame je meet.
+- **TF** (*Transform*) houdt voortdurend bij hoe alle frames ten opzichte van elkaar staan en draaien. Het script kan TF gebruiken om de zelf berekende grijperpositie te vergelijken met de werkelijke transformatie.
 
-De code kan bijvoorbeeld de action
-`/xarm_gripper_traj_controller/follow_joint_trajectory` gebruiken om een
-traject voor de grijper te vragen, als de eerder gekozen
-gripperinterfaces niet beschikbaar zijn.
+### MoveIt en de Planning Scene
+**MoveIt** is het bewegingsplanningsframework voor robotarmen. Het gebruikt het 3D-robotmodel en de **planning scene** (het virtuele overzicht van de robot en bekende objecten zoals het dambord en de schijven).
 
-## ROS-berichten en interfaces
+> **Let op:**
+> - Een schijf koppelen of loslaten in de planning scene past alleen het **virtuele model** aan; het bewijst niet dat de echte grijper de schijf vasthoudt.
+> - Plannen en uitvoeren zijn gescheiden stappen. In de huidige fysieke aansturing kan de robot rechtstreeks doelhoeken krijgen in plaats van het MoveIt-traject (zie [feedback.md](main/feedback.md)).
 
-Topics, services en actions gebruiken gedefinieerde **types**. Een type
-bepaalt welke gegevens een bericht bevat en hoe die worden uitgewisseld.
-Een `JointState`-bericht bevat bijvoorbeeld lijsten met gewrichtsnamen en
-toestanden. Een service heeft afzonderlijke types voor request en response.
+### Controller en `ros2_control`
+- Een **controller** verwerkt stuuropdrachten voor een specifiek onderdeel (zoals armgewrichten of grijper). Een *trajectory-controller* voert bijvoorbeeld een reeks gewrichtsposities in de tijd uit.
+- **`ros2_control`** vormt de abstractielaag tussen die controllers en de onderliggende hardware of simulatie. Welke controllers actief zijn hangt af van de gekozen launch.
 
-## TF en referentieframes
+### RViz
+**RViz** is het 3D-visualisatieprogramma waarmee je de robotstand, frames, objecten in de planning scene en geplande trajecten bekijkt. Via het MoveIt-paneel in RViz kun je ook handmatig plannen en uitvoeren. RViz toont uitsluitend wat via ROS wordt gepubliceerd.
 
-Een **frame** is een assenstelsel, bijvoorbeeld de robotbasis of het
-grijperpunt. Een positie `(x, y, z)` is pas duidelijk als bekend is ten
-opzichte van welk frame ze geldt.
+---
 
-**TF** houdt transformaties tussen frames bij. In het script staan
-bijvoorbeeld `link_base` als basisframe en `link_tcp` als grijperframe.
-De code kan TF gebruiken om de berekende grijperpositie te vergelijken
-met een beschikbare transformatie.
+## 4. Projectstructuur en netwerk
 
-## MoveIt en planning scene
+### Launch-bestand
+Een **launch-bestand** start en configureert meerdere samenhangende ROS-onderdelen in één keer.
+- [`entrypoint.sh`](brighten/entrypoint.sh) kiest bijvoorbeeld de juiste xArm-launch voor simulatie of voor de fysieke robot.
+- Het starten van een planner-launch start **niet** automatisch `dambord_move.py`; dat script start je in een aparte shell in dezelfde container.
 
-**MoveIt** ondersteunt onder meer bewegingsplanning voor robotarmen. Een
-planner gebruikt het robotmodel en de **planning scene**: het beeld van de
-robot en de bekende objecten in de omgeving.
+### Package, workspace en overlay
+- **Package:** een afgebakende map met ROS-code, launch-bestanden en configuratie.
+- **Workspace:** een bovenliggende map waarin meerdere packages samen gebouwd worden.
+- **Overlay:** een extra workspace bovenop de basisinstallatie van ROS 2 (in dit project het volume `overlay_ws` met de extra packages en tutorials). Door het juiste `setup.bash`-bestand te *sourcen* kan je shell alle packages uit de overlay vinden.
 
-In deze toepassing worden het dambord en de schijven in de planning scene
-bijgehouden. Een schijf kan daarin aan de grijper worden gekoppeld of
-losgelaten. Dat is een wijziging in het model: het bevestigt niet op zichzelf
-dat een fysieke schijf werkelijk vastzit.
+### DDS en `ROS_DOMAIN_ID`
+ROS 2 gebruikt onder water doorgaans **DDS** om nodes elkaar automatisch te laten vinden en berichten uit te wisselen.
+- **`ROS_DOMAIN_ID`** scheidt ROS-netwerken van elkaar: nodes moeten hetzelfde nummer gebruiken om elkaar te zien.
+- In `brighten` zet Docker Compose `ROS_DOMAIN_ID=42` en `ROS_LOCALHOST_ONLY=1`. Datzelfde domein kiezen is bij aparte containers of computers op zichzelf nog niet voldoende: ook netwerk- en discovery-instellingen moeten kloppen.
 
-Een planning en de uitvoering ervan zijn afzonderlijke stappen. Zoals
-beschreven in [feedback.md](main/feedback.md), kan de huidige fysieke
-aansturing doelhoeken rechtstreeks naar de robot sturen in plaats van het
-door MoveIt geplande traject te volgen.
+---
 
-## Controller en ros2_control
+## 5. Handige inspectiecommando's
 
-Een **controller** verwerkt opdrachten voor een bepaald onderdeel, zoals
-armgewrichten of een grijper. Een trajectory-controller kan bijvoorbeeld
-een traject met gewrichtsposities ontvangen.
+Voer deze commando's uit in een containershell waarin de ROS-omgeving geladen (*gesourced*) is. Ze **lezen alleen de toestand uit** en starten zelf geen robotbeweging:
 
-**ros2_control** is een ROS-framework voor de koppeling tussen controllers
-en hardware- of simulatieinterfaces. Welke controllers en interfaces
-daadwerkelijk actief zijn, hangt af van de gebruikte launch en configuratie.
-
-## RViz
-
-**RViz** is een grafische toepassing om onder meer de robotstand, frames,
-objecten en plannen te bekijken. Via de MoveIt-interface in RViz kan een
-gebruiker ook plannings- en uitvoeringsopdrachten geven. Wat in RViz
-zichtbaar is, hangt af van de informatie die ROS ontvangt en publiceert.
-
-## Launch-bestand
-
-Een **launch-bestand** start en configureert samenhangende ROS-onderdelen.
-De [`entrypoint.sh`](brighten/entrypoint.sh) kiest bijvoorbeeld een xArm
-planner-launch voor simulatie of voor een fysieke robot.
-
-Een launch van de planner start niet automatisch het dambordscript: dat
-script kan vanuit een aparte shell in dezelfde container worden gestart.
-
-## Package, workspace en overlay
-
-Een **ROS-package** groepeert code, configuratie en andere bestanden. Een
-**workspace** bevat packages die samen gebouwd kunnen worden. In dit
-project worden extra packages en tutorials in een overlay-workspace
-gebouwd.
-
-Een **overlay** voegt gebouwde packages toe bovenop een bestaande
-ROS-omgeving. Door de juiste `setup.bash`-bestanden te *sourcen* kan een
-shell die packages en hun omgeving vinden.
-
-## DDS en ROS-domein
-
-ROS 2 gebruikt een communicatielaag om nodes te laten ontdekken en gegevens
-uit te wisselen. Een veelgebruikte implementatiefamilie is **DDS**.
-`ROS_DOMAIN_ID` helpt ROS-omgevingen van elkaar te scheiden: nodes moeten
-normaal hetzelfde domein gebruiken om elkaar te ontdekken.
-
-De Compose-configuratie van `brighten` stelt `ROS_DOMAIN_ID=42` en
-`ROS_LOCALHOST_ONLY=1` in. Hetzelfde domein kiezen is op zichzelf niet
-genoeg om communicatie tussen verschillende containers of computers te
-garanderen: netwerkconfiguratie en discovery moeten ook kloppen.
-
-## Handige observatiecommando's
-
-Voer deze commando's uit in een shell waarin de ROS-omgeving geladen is:
-
-```bash
-ros2 node list
-ros2 topic list
-ros2 service list
-ros2 action list
-ros2 topic echo /joint_states
-```
-
-Ze tonen respectievelijk nodes, topics, services, actions en ontvangen
-gewrichtstoestanden. Als dit project `/xarm/joint_states` gebruikt, vervang
-dan in het laatste commando de topicnaam. Stop `ros2 topic echo` met
-`Ctrl+C`. Deze commando's tonen de toestand; ze starten zelf geen beweging.
+| Commando | Wat toont het? |
+| --- | --- |
+| `ros2 node list` | Alle actieve ROS-nodes. |
+| `ros2 topic list` | Alle beschikbare topics. |
+| `ros2 service list` | Alle beschikbare services (handig om o.a. `/xarm/set_servo_angle` te controleren). |
+| `ros2 action list` | Alle beschikbare actions (zoals de grijper-trajectory-action). |
+| `ros2 topic echo /joint_states` | Live berichten van de gewrichtsposities *(vervang door `/xarm/joint_states` als dat topic wordt gebruikt; stop met `Ctrl+C`)*. |

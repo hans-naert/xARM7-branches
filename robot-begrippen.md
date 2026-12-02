@@ -1,115 +1,128 @@
 # Begrippen bij de robotaansturing
 
-Deze uitleg sluit aan bij
-[`dambord_move.py` van Brighten](brighten/src/dambord_move.py) en het
-[bewegingsschema](robot-aansturing.md). De getallen en voorbeelden zijn
-bedoeld om de begrippen te verduidelijken, niet als instellingen voor de
-fysieke robot.
+Deze begrippenlijst legt de wiskundige en roboticatermen uit die voorkomen in [`brighten/src/dambord_move.py`](brighten/src/dambord_move.py) en het [bewegingsschema](robot-aansturing.md).
 
-## Positie, oriëntatie en pose
+> **Zie ook:** [robot-aansturing.md](robot-aansturing.md) voor het volledige blokschema en [ros-begrippen.md](ros-begrippen.md) voor de ROS 2-termen.
 
-De **positie** van de grijper zegt waar die zich bevindt, bijvoorbeeld
-`(x, y, z)` in meter ten opzichte van de robotbasis. De **oriëntatie** zegt
-hoe de grijper gedraaid is. Samen vormen positie en oriëntatie een **pose**.
+*(De getallen en voorbeelden hieronder dienen uitsluitend als uitleg, niet als instellingen voor de fysieke robot.)*
 
-Om een schijf op te pakken is niet alleen de juiste positie nodig: de
-grijper moet ook in een geschikte richting wijzen.
+---
 
-## Gewrichtshoeken
+## Sneloverzicht
 
-De xArm7 heeft zeven bewegende gewrichten. Hun hoeken vormen samen een
-vector, in de code `q` genoemd:
+| Begrip | In één zin |
+| --- | --- |
+| **Pose** | Positie `(x, y, z)` én oriëntatie (draaiing) van de grijper samen. |
+| **Gewrichtshoeken (`q`)** | De 7 hoeken van de xArm7-gewrichten, uitgedrukt in radialen. |
+| **Quaternion** | Voorstelling van een 3D-oriëntatie met 4 getallen `(x, y, z, w)`. |
+| **FK** (Voorwaartse kinematica) | Rekent van **7 gewrichtshoeken → grijperpose**. |
+| **IK** (Inverse kinematica) | Rekent terug van **gewenste grijperpose → 7 gewrichtshoeken**. |
+| **Jacobiaan** | 6 × 7-matrix die aangeeft hoe kleine hoekveranderingen de grijperpose verplaatsen/draaien. |
+| **Damped least squares** | Iteratieve rekenmethode om IK stabiel op te lossen, ook bij lastige armstanden. |
+| **MoveIt** | Software die een botsingsvrij traject plant van de beginstand naar het doel. |
+
+---
+
+## 1. Positie, oriëntatie en pose
+
+- **Positie:** Waar de grijper zich bevindt, uitgedrukt als `(x, y, z)` in meter ten opzichte van de robotbasis.
+- **Oriëntatie:** Hoe de grijper in de ruimte gedraaid is.
+- **Pose:** De combinatie van **positie + oriëntatie**.
+
+Om een damschijf netjes op te pakken moet de grijper niet alleen boven het juiste vakje hangen (positie), maar ook in de juiste richting naar beneden wijzen (oriëntatie).
+
+---
+
+## 2. Gewrichtshoeken (`q`)
+
+De xArm7 heeft **zeven bewegende gewrichten**. Hun hoeken staan samen in een vector `q`:
 
 ```text
 q = [q1, q2, q3, q4, q5, q6, q7]
 ```
 
-In de kinematicaberekeningen staan deze hoeken in **radialen**. Voorbeelden:
-0 radialen is 0°, π/2 radialen is 90° en π radialen is 180°. Let op: deze
-`q` met zeven hoeken is **geen quaternion**.
+In de kinematicaberekeningen staan deze hoeken in **radialen**:
 
-## Quaternion
+| Radialen | Graden |
+| --- | --- |
+| `0` | `0°` |
+| `π / 2` (≈ 1,57) | `90°` |
+| `π` (≈ 3,14) | `180°` |
 
-Een quaternion is een manier om een **oriëntatie** voor te stellen met vier
-getallen. In ROS wordt doorgaans de volgorde `(x, y, z, w)` gebruikt. Voor
-een geldige rotatie wordt een genormaliseerde quaternion gebruikt: de som
-van de kwadraten van de vier componenten is 1.
+> **Let op:** De variabele `q` met 7 gewrichtshoeken is **geen quaternion**, ook al wordt voor quaternions in de literatuur vaak dezelfde letter gebruikt.
 
-Een nuttig voorbeeld is `(0, 0, 0, 1)`: dat stelt geen rotatie voor.
-`(1, 0, 0, 0)` stelt een rotatie van 180° rond de X-as voor. De quaternion
-met alle tekens omgekeerd beschrijft dezelfde oriëntatie.
+---
 
-Het script stelt de gewenste neerwaartse oriëntatie in de berekening voor met
-de **rotatiematrix** `R_OMLAAG`, niet met een quaternionvariabele. Het
-commentaar bij die matrix vermeldt wel de overeenkomstige quaternion
-`(1, 0, 0, 0)`. Of de grijper daarmee daadwerkelijk naar beneden wijst,
-hangt af van de gebruikte assen en referentieframes.
+## 3. Quaternion (en rotatiematrix `R_OMLAAG`)
 
-## Voorwaartse kinematica: FK
+Een **quaternion** beschrijft een 3D-oriëntatie met vier getallen — in ROS doorgaans in de volgorde `(x, y, z, w)`. Voor een geldige rotatie is de quaternion genormaliseerd (`x² + y² + z² + w² = 1`).
 
-Voorwaartse kinematica beantwoordt de vraag:
+Enkele herkenbare voorbeelden:
+- `(0, 0, 0, 1)` → geen rotatie.
+- `(1, 0, 0, 0)` → rotatie van `180°` rond de X-as.
+- Alle tekens omkeren (bijvoorbeeld `(-x, -y, -z, -w)`) beschrijft precies dezelfde oriëntatie.
 
-> Als ik de zeven gewrichtshoeken ken, waar staat de grijper dan en hoe is
-> die gedraaid?
+**In de code:** `dambord_move.py` rekent niet rechtstreeks met een quaternionvariabele, maar met de **rotatiematrix** `R_OMLAAG` voor de neerwaartse stand van de grijper. Het commentaar bij `R_OMLAAG` vermeldt ter referentie de bijbehorende quaternion `(1, 0, 0, 0)`. Of dat daadwerkelijk "recht naar beneden" betekent, hangt altijd af van de gedefinieerde assen en referentieframes.
 
-De functie `fk(q)` combineert het geometrische robotmodel met de
-gewrichtshoeken. Ze geeft een transformatiematrix voor het grijperpunt en
-de tussenliggende gewrichtsframes terug. Een transformatiematrix combineert
-positie en oriëntatie in één matrix.
+---
 
-## Inverse kinematica: IK
+## 4. Voorwaartse (FK) vs. inverse kinematica (IK)
 
-Inverse kinematica stelt de omgekeerde vraag:
+```mermaid
+flowchart LR
+    Q["7 gewrichtshoeken<br/>q = [q1 ... q7]"]
+    Pose["Grijperpose<br/>positie (x, y, z) + oriëntatie"]
 
-> Welke gewrichtshoeken kunnen de grijper naar een gewenste pose brengen?
+    Q -->|"FK: fk(q)<br/>eenduidige berekening"| Pose
+    Pose -->|"IK: ik / _ik_dls<br/>iteratief zoeken (meerdere oplossingen mogelijk)"| Q
+```
 
-Bij zeven gewrichten kunnen meerdere armstanden dezelfde grijperpose
-opleveren. Sommige doelposities zijn niet bereikbaar of voldoen niet aan
-de gekozen beperkingen. IK berekent een mogelijke **eindstand**, niet
-automatisch een veilig, botsingsvrij traject ernaartoe.
+### Voorwaartse kinematica (FK)
 
-In het script wordt `_ik_dls` gebruikt voor de klaarstand; `ik` wordt
-gebruikt bij andere bewegingen. Beide werken iteratief vanuit een beginstand
-en gebruiken de Jacobiaan om de gewrichtshoeken bij te stellen.
+Beantwoordt de vraag: *"Als ik de 7 gewrichtshoeken ken, waar staat de grijper dan en hoe is die gedraaid?"*
 
-## Jacobiaan
+- De functie `fk(q)` combineert het geometrische model van de xArm7 met `q`.
+- Ze geeft een **transformatiematrix** terug voor het grijperpunt (en de tussenliggende gewrichtsframes), waarin positie en oriëntatie samen vervat zitten.
 
-De Jacobiaan beschrijft hoe kleine veranderingen van de gewrichtshoeken de
-positie en oriëntatie van de grijper beïnvloeden. In deze code is het een
-matrix met **6 rijen en 7 kolommen**:
+### Inverse kinematica (IK)
 
-- Elke kolom hoort bij één van de zeven gewrichten.
-- De eerste drie rijen beschrijven het effect op de X-, Y- en
-  Z-beweging van het grijperpunt.
-- De laatste drie rijen beschrijven het effect op de hoeksnelheid rond de
-  drie assen. Dit zijn niet eenvoudigweg de afgeleiden van roll, pitch en
-  yaw.
+Beantwoordt de omgekeerde vraag: *"Welke 7 gewrichtshoeken brengen de grijper naar de gewenste pose?"*
 
-De Jacobiaan hangt af van de huidige armstand. Daarom berekent de IK-lus
-haar opnieuw wanneer de berekende gewrichtshoeken veranderen.
+- Doordat de arm **7 gewrichten** heeft (één extra vrijheidsgraad ten opzichte van 6D-ruimte), kunnen **meerdere armstanden** dezelfde grijperpose opleveren.
+- Sommige doelposes zijn onbereikbaar of schenden gewrichtslimieten.
+- **In de code:** `_ik_dls` berekent de klaarstand; `ik` wordt gebruikt voor de overige bewegingen. Beide vertrekken vanuit een beginstand en werken iteratief met behulp van de Jacobiaan.
 
-## Damped least squares
+> **Let op:** IK berekent alleen een mogelijke **eindstand**, nog geen veilig of botsingsvrij pad om daar te komen.
 
-De IK-code vergelijkt de huidige berekende grijperpose met de gewenste pose.
-Via de Jacobiaan berekent ze vervolgens een kleine aanpassing van de
-gewrichtshoeken. Dit herhaalt ze totdat de fout klein genoeg is of het
-maximumaantal iteraties is bereikt.
+---
 
-De gebruikte techniek heet **damped least squares**. De demping helpt om de
-berekening minder gevoelig te maken voor heel grote aanpassingen bij
-moeilijke armstanden. De code beperkt daarnaast de grootte van een stap en
-houdt de berekende hoeken binnen de ingestelde grenzen. Dit garandeert niet
-dat elke doelpose bereikbaar is of dat een beweging veilig is.
+## 5. De Jacobiaan
 
-## MoveIt en trajectplanning
+De **Jacobiaan** is een matrix die beschrijft hoe een hele kleine verandering in elk gewricht de positie en draaiing van de grijper beïnvloedt. Voor de xArm7 heeft deze matrix **6 rijen en 7 kolommen**:
 
-MoveIt plant hoe de arm van een beginstand naar een doel kan bewegen,
-rekening houdend met het robotmodel en de beschikbare planning scene.
-De planning scene bevat onder meer de bekende omgeving en objecten, zoals
-het bord en de schijven.
+- **7 kolommen:** één kolom per gewricht (`q1` t/m `q7`).
+- **Rijen 1 t/m 3:** effect op de lineaire beweging langs de X-, Y- en Z-as van het grijperpunt.
+- **Rijen 4 t/m 6:** effect op de hoeksnelheid rond de X-, Y- en Z-as *(let op: dit zijn geen gewone afgeleiden van roll, pitch en yaw)*.
 
-Een succesvolle planning is alleen relevant voor de echte beweging als de
-robot ook daadwerkelijk het gecontroleerde traject volgt. In de huidige
-Brighten-code kan de fysieke robot rechtstreeks doelhoeken ontvangen in
-plaats van dat traject. Zie [feedback.md](main/feedback.md) en het
-[bewegingsschema](robot-aansturing.md) voor dit aandachtspunt.
+Omdat de invloed van elk gewricht afhangt van hoe de arm op dat moment gebogen staat, wordt de Jacobiaan bij elke iteratie van de IK-lus opnieuw berekend.
+
+---
+
+## 6. Damped least squares (DLS)
+
+De IK-functies gebruiken **damped least squares** om stap voor stap naar de doelpose toe te rekenen:
+
+1. **Vergelijk** de huidige berekende grijperpose met de gewenste doelpose (bereken de fout).
+2. **Bereken een hoekaanpassing** via de Jacobiaan met een **dempingsfactor**. Die demping voorkomt extreem grote, onstabiele sprongen wanneer de arm zich in een lastige stand (bijna-singulariteit) bevindt.
+3. **Begrens** de stapgrootte en houd elke hoek binnen de toegestane gewrichtslimieten.
+4. **Herhaal** totdat de fout klein genoeg is of het maximumaantal iteraties is bereikt.
+
+DLS maakt de berekening robuuster, maar garandeert niet dat elke doelpose bereikbaar of elke beweging veilig is.
+
+---
+
+## 7. MoveIt en trajectplanning
+
+Waar IK alleen de **eindstand** berekent, plant **MoveIt** het volledige **traject** van beginstand naar doelstand — rekening houdend met het robotmodel en de bekende obstakels in de **planning scene** (zoals het dambord en de schijven).
+
+> **Waarschuwing:** Een geslaagde MoveIt-planning beschermt de fysieke robot alleen als die robot ook echt dat geplande traject uitvoert. In de huidige `brighten`-code kan de fysieke robot rechtstreeks de doelhoeken ontvangen via `/xarm/set_servo_angle`. Zie [robot-aansturing.md](robot-aansturing.md) en [feedback.md](main/feedback.md).

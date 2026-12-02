@@ -1,43 +1,44 @@
-# Minimax bij het damspel
+# Minimax-AI bij het damspel (`Xbox-controller-integratie`)
 
-**Minimax** is een zoekmethode waarmee een programma een zet kiest door
-mogelijke tegenzetten vooruit te bekijken. In dit project staat een
-implementatie in
-[`Xbox-controller-integratie/src/volledig_bord_3.py`](Xbox-controller-integratie/src/volledig_bord_3.py),
-in de klasse `Agent`. Dit is een andere implementatie dan de Brighten-code
-die in [damspel-logica.md](damspel-logica.md) wordt beschreven.
+**Minimax** is een zoekalgoritme waarmee de computer een goede damzet kiest door meerdere zetten vooruit te denken — inclusief de best mogelijke reacties van de tegenstander.
 
-## Het idee
+In dit project staat deze AI in de klasse `Agent` in [`Xbox-controller-integratie/src/volledig_bord_3.py`](Xbox-controller-integratie/src/volledig_bord_3.py).
 
-Het programma bekijkt mogelijke zetten en vraagt zich telkens af: *wat kan
-de tegenstander daarna doen?* Het bouwt zo een **spelboom** van mogelijke
-bordstanden.
+> **Zie ook:**
+> - [damspel-logica.md](damspel-logica.md) voor de (aparte) bord- en zetlogica uit de `brighten`-branch.
+> - [robot-aansturing.md](robot-aansturing.md) voor hoe de robotarm bewegingen plant en uitvoert.
 
-In deze implementatie is een positieve score gunstig voor zwart en een
-negatieve score gunstig voor wit:
+---
 
-- Bij een zwarte beurt kiest **MAX** de hoogste score.
-- Bij een witte beurt kiest **MIN** de laagste score.
-- Beiden worden verondersteld de voor hen beste beschikbare zet te kiezen.
+## 1. Het kernidee: MAX tegen MIN
 
-De AI kan zowel voor zwart als voor wit een zet zoeken. Het resultaat is
-de beste zet volgens de onderzochte boom en de gebruikte scorefunctie,
-niet noodzakelijk de objectief beste zet.
+Het algoritme bouwt een **spelboom** van mogelijke bordstanden op en vraagt zich bij elke stap af: *"Wat is de sterkste reactie van de tegenstander als ik deze zet speel?"*
 
-## Voorbeeld
+Elke bordstand krijgt een getal (score). In deze implementatie werkt de verdeling als volgt:
 
-Stel dat zwart tussen zet A en zet B kan kiezen. Daarna kiest wit telkens
-de reactie met de laagste score:
+| Speler | Rol | Doel | Gunstige score |
+| --- | --- | --- | --- |
+| **Zwart** | **MAX** | Kiest de zet met de **hoogste** score | Positief (`> 0`) |
+| **Wit** | **MIN** | Kiest de zet met de **laagste** score | Negatief (`< 0`) |
+
+De AI kan zowel voor zwart als voor wit een zet zoeken. Het algoritme gaat ervan uit dat beide spelers telkens de sterkste zet binnen de onderzochte diepte kiezen.
+
+---
+
+## 2. Concreet voorbeeld
+
+Stel dat **zwart** (MAX) aan zet is en kan kiezen tussen **Zet A** en **Zet B**. Daarna mag **wit** (MIN) reageren:
 
 ```mermaid
 flowchart TD
-    Z["Zwart: MAX kiest"]
-    A["Zet A: wit kiest MIN"]
-    B["Zet B: wit kiest MIN"]
+    Z["Zwart (MAX)<br/>kiest hoogste waarde → kiest Zet B (2)"]
+    A["Na Zet A: Wit (MIN)<br/>kiest laagste waarde → 1"]
+    B["Na Zet B: Wit (MIN)<br/>kiest laagste waarde → 2"]
     A1["Score 3"]
     A2["Score 1"]
     B1["Score 2"]
     B2["Score 4"]
+
     Z --> A
     Z --> B
     A --> A1
@@ -46,74 +47,82 @@ flowchart TD
     B --> B2
 ```
 
-Wit kan na A de score tot **1** verlagen en na B tot **2**. Zwart kiest
-dan B: die levert bij de beste reactie van wit de hoogste van de twee
-overblijvende scores op.
+**Stap voor stap terugrekenen vanaf de eindstanden:**
 
-## Zoekdiepte en beoordeling
+1. Speelt zwart **Zet A**, dan kiest wit de laagste score van `{3, 1}` → **1**.
+2. Speelt zwart **Zet B**, dan kiest wit de laagste score van `{2, 4}` → **2**.
+3. Zwart vergelijkt die twee gegarandeerde uitkomsten (`1` vs. `2`) en kiest **Zet B**, omdat dat bij het beste tegenspel van wit de hoogste score (`2`) oplevert.
 
-De zoekdiepte geeft aan hoeveel **afzonderlijke zetten** de zoekboom
-vooruitgaat. De standaardwaarde in deze code is `3`; bij een zoekdiepte
-van 3 worden dus maximaal drie opeenvolgende zetten vooruit bekeken,
-tenzij een partij eerder eindigt.
+---
 
-Aan het einde van een tak geeft `evaluate_board` de bordstand een score.
-De huidige functie geeft onder meer:
+## 3. Zoekdiepte en bordbeoordeling (`evaluate_board`)
 
-- `+100.000` bij een overwinning voor zwart en `-100.000` voor wit;
-- `0` bij een beëindigde partij zonder winnaar;
-- voor een gewone schijf een basiswaarde van `100`, met een extra
-  positiewaarde;
-- voor een dam een basiswaarde van `300`.
+### Zoekdiepte
 
-Zwarte stukken dragen positief bij aan de score, witte negatief. Dit zijn
-punten uit de **beoordelingsfunctie**, geen spelpunten. Een grotere
-zoekdiepte kan meer mogelijkheden onderzoeken, maar kost doorgaans meer
-rekentijd en garandeert geen betere zet in elke situatie.
+De **zoekdiepte** bepaalt hoeveel afzonderlijke zetten (halve zetten) het algoritme vooruitkijkt.
+- De standaardwaarde in de code is **`3`** (maximaal 3 opeenvolgende zetten vooruit, of minder als de partij eerder eindigt).
+- Een grotere diepte onderzoekt meer vervolgstanden, maar kost snel veel meer rekentijd en garandeert niet in elke positie automatisch een betere zet.
 
-## Alpha-beta pruning
+### Scorefunctie (`evaluate_board`)
 
-**Alpha-beta pruning** slaat takken over die de uiteindelijke minimaxkeuze
-niet meer kunnen veranderen, gegeven de al onderzochte mogelijkheden.
-`alpha` en `beta` houden daarvoor grenzen bij tijdens de zoekopdracht.
-Het resultaat blijft de minimaxscore voor de onderzochte diepte, terwijl
-mogelijk minder bordstanden hoeven te worden bekeken. De tijdswinst hangt
-onder meer af van de volgorde waarin zetten worden onderzocht.
+Aan het einde van elke tak geeft `evaluate_board` een schatting van hoe goed de bordstand is. Zwarte stukken tellen **positief** mee, witte stukken **negatief**:
 
-## Van keuze naar robot
+| Situatie / stuk | Scorebijdrage |
+| --- | --- |
+| Overwinning voor zwart | `+100.000` |
+| Overwinning voor wit | `-100.000` |
+| Partij geëindigd zonder winnaar | `0` |
+| Gewone schijf | Basiswaarde `100` + positiewaarde |
+| Dam | Basiswaarde `300` |
+
+> **Let op:** Dit zijn hulppunten voor de AI om stellingen te vergelijken, geen officiële spelpunten. De gekozen zet is de beste volgens deze scorefunctie en zoekdiepte, niet gegarandeerd de objectief perfecte zet.
+
+---
+
+## 4. Alpha-beta pruning (sneller zoeken)
+
+Een volledige spelboom groeit razendsnel. **Alpha-beta pruning** versnelt minimax door takken over te slaan zodra vaststaat dat ze het uiteindelijke resultaat niet meer kunnen verbeteren:
+
+- **`alpha`** onthoudt de beste (hoogste) score die **MAX** tot nu toe al zeker kan halen.
+- **`beta`** onthoudt de beste (laagste) score die **MIN** tot nu toe al zeker kan afdwingen.
+
+Zodra een tak voor de tegenstander aantoonbaar slechter uitpakt dan een eerder gevonden alternatief, hoeft de rest van die tak niet meer onderzocht te worden.
+
+- **Uitkomst:** Exact dezelfde minimaxscore als zonder pruning.
+- **Snelheid:** Vaak veel minder bordstanden te berekenen (hoeveel tijdswinst hangt sterk af van de volgorde waarin zetten worden bekeken).
+
+---
+
+## 5. Van AI-keuze naar robotbeweging
 
 ```mermaid
 flowchart TD
     Bord["Huidige bordstand"]
-    Regels["pydraughts: mogelijke zetten"]
-    Zoek["Agent: minimax en alpha-beta"]
-    Score["evaluate_board: score van eindstanden"]
-    Zet["Gekozen begin- en eindvak"]
-    Game["CheckerGame: zet toepassen"]
-    Robot["Arm: zet fysiek of in de scene uitvoeren"]
+    Regels["pydraughts<br/>bepaalt alle legale zetten"]
+    Zoek["Agent<br/>minimax + alpha-beta pruning"]
+    Score["evaluate_board<br/>beoordeelt eindstanden"]
+    Zet["Gekozen zet<br/>(begin- en eindvak)"]
+    Game["CheckerGame<br/>past zet toe op bordstand"]
+    Robot["Arm<br/>voert beweging uit in scene of fysiek"]
 
-    Bord --> Regels
-    Regels --> Zoek
+    Bord --> Regels --> Zoek
     Zoek <--> Score
-    Zoek --> Zet
-    Zet --> Game
-    Game --> Robot
+    Zoek --> Zet --> Game --> Robot
 ```
 
-De `CheckerGame` gebruikt `pydraughts` voor de bordstand en de beschikbare
-zetten; voor een 10 × 10-bord kiest de code de variant `international`.
-`minimax` probeert een zet tijdelijk met `push` en maakt die daarna met
-`pop` weer ongedaan. Na de keuze wordt de zet op de spelstand toegepast en
-vraagt het programma de uitvoering van de bordbeweging.
+- **Spelregels:** `CheckerGame` gebruikt de bibliotheek **`pydraughts`** (variant `international` voor een 10 × 10-bord) om de bordstand en alle geldige zetten bij te houden.
+- **Tijdelijk uitproberen:** Tijdens het zoeken past `minimax` elke kandidaatzet tijdelijk toe met `push` en draait die direct weer terug met `pop`.
+- **Uitvoeren:** Pas wanneer de beste zet gekozen is, past `CheckerGame` die definitief toe en geeft de beweging door aan de arm.
 
-De code geeft uit de gekozen zet alleen het **begin- en eindvak** door aan
-`execute_move`. Die functie kiest vervolgens de eerste geldige zet met
-diezelfde eindpunten. Als meerdere geldige zetten dezelfde eindpunten
-zouden hebben maar een verschillend slagpad, verdient die omzetting dus
-extra controle. De integratie en fysieke uitvoering zijn hier niet getest.
+> **Let op (`execute_move`):** Uit de gekozen zet geeft de code alleen het **begin- en eindvak** door aan `execute_move`, dat vervolgens de eerste geldige zet met die twee eindpunten kiest. Als er meerdere geldige meerslagen bestaan met hetzelfde begin- en eindvak maar een ander tussenpad, kan dat tot een verkeerde slagkeuze leiden en verdient dit extra controle. De volledige integratie en fysieke uitvoering zijn hiervoor niet getest.
 
-## Niet verwarren met bewegingsplanning
+---
 
-Minimax kiest **welke damzet** gespeeld wordt. MoveIt en de robotaansturing
-gaan over **hoe de arm beweegt**. Een goede damzet betekent dus niet
-automatisch dat de fysieke beweging veilig of uitvoerbaar is.
+## 6. Niet verwarren: Minimax vs. MoveIt
+
+| Onderdeel | Beantwoordt de vraag | Verantwoordelijkheid |
+| --- | --- | --- |
+| **Minimax (`Agent`)** | *Welke damzet spelen we?* | Strategische zetkeuze op basis van bordstand en spelregels. |
+| **MoveIt / robotaansturing** | *Hoe beweegt de robotarm?* | Trajectplanning, botsingsvermijding en gewrichtsaansturing. |
+
+Een sterke damzet volgens minimax betekent dus niet automatisch dat de fysieke beweging veilig of uitvoerbaar is.

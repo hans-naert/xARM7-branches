@@ -1,50 +1,55 @@
-# Blokschema: aansturing van de xArm7
+# Aansturing van de xArm7 (`brighten`)
 
-Dit schema beschrijft de **huidige code van de branch `brighten`**, vooral
-[`dambord_move.py`](brighten/src/dambord_move.py). Het is geen schema van alle
-branches of van een toekomstige geïntegreerde oplossing. De pijlen stellen
-gegevens of opdrachten voor; ze tonen niet alle interne onderdelen van ROS 2.
-Voor de container- en netwerkstructuur, zie
-[robot-architectuur.md](robot-architectuur.md).
+Dit document toont stap voor stap hoe een ingevoerde damzet wordt omgezet in een beweging van de xArm7-robotarm en de grijper in [`brighten/src/dambord_move.py`](brighten/src/dambord_move.py).
 
-## Van damzet naar armbeweging
+> **Zie ook:**
+> - [robot-architectuur.md](robot-architectuur.md) voor de Docker-container, netwerk- en processtructuur.
+> - [robot-begrippen.md](robot-begrippen.md) voor uitleg over FK, IK, Jacobiaan en MoveIt.
+> - [ros-begrippen.md](ros-begrippen.md) voor uitleg over ROS 2-topics, services en actions.
+> - [feedback.md](main/feedback.md) voor de review-opmerkingen over fysieke aansturing en de grijper.
+
+*(Dit schema beschrijft uitsluitend de huidige `brighten`-branch, niet alle branches of de toekomstige geïntegreerde versie.)*
+
+---
+
+## 1. Van damzet naar armbeweging
 
 ```mermaid
 flowchart TD
-    Gebruiker["Gebruiker: voert zet in"]
-    Spel["dambord_move.py<br/>spel en bordposities"]
-    Berekening["Eigen kinematica en controles<br/>FK, IK, Jacobiaan, zones en limieten"]
-    ArmPlan["Arm: vraag planning aan"]
-    Plan["ROS-service /xarm_joint_plan"]
-    MoveIt["xArm planner / MoveIt<br/>plant een traject"]
+    Gebruiker["Gebruiker<br/>voert zet in (bijv. C3-D4)"]
+    Spel["dambord_move.py<br/>spel- en bordposities"]
+    Berekening["Eigen kinematica & controles<br/>FK, IK, Jacobiaan, zones en limieten"]
+    ArmPlan["Arm-klasse (stap 1)<br/>vraag planning aan"]
+    Plan["ROS-service<br/>/xarm_joint_plan"]
+    MoveIt["xArm planner / MoveIt<br/>berekent traject"]
     PlanOK{"Planning geslaagd?"}
     Stop["Stop: beweging niet uitvoeren"]
-    ArmUit["Arm: kies uitvoeringsweg"]
+    ArmUit["Arm-klasse (stap 2)<br/>kies uitvoeringsweg"]
     Keuze{"Is /xarm/set_servo_angle<br/>beschikbaar?"}
     Servo["ROS-service<br/>/xarm/set_servo_angle"]
     Driver["xArm ROS-driver<br/>en robotcontroller"]
     Robot["Fysieke xArm7"]
-    Exec["ROS-service /xarm_exec_plan"]
-    Sim["Simulatie: uitvoering van<br/>het geplande traject"]
-    Toestand["ROS-topic /xarm/joint_states<br/>of /joint_states"]
+    Exec["ROS-service<br/>/xarm_exec_plan"]
+    Sim["Simulatie<br/>voert gepland traject uit"]
+    Toestand["ROS-topic<br/>/xarm/joint_states of /joint_states"]
     Scene["MoveIt Planning Scene<br/>bord en schijven"]
     RViz["RViz<br/>visualisatie"]
 
     Gebruiker -->|"bijv. C3-D4"| Spel
-    Spel -->|"doelpositie x, y, z"| Berekening
+    Spel -->|"doelpositie (x, y, z)"| Berekening
     Berekening -->|"doelgewrichtshoeken"| ArmPlan
     ArmPlan -->|"gewrichtshoeken plannen"| Plan
     Plan --> MoveIt
-    Scene -.->|"omgeving voor planning"| MoveIt
+    Scene -.->|"omgeving voor botsingscontrole"| MoveIt
     MoveIt -->|"planningsresultaat"| PlanOK
     PlanOK -->|"nee"| Stop
     PlanOK -->|"ja"| ArmUit
     ArmUit --> Keuze
-    Keuze -->|"ja"| Servo
-    Servo -->|"doelgewrichtshoeken"| Driver
+    Keuze -->|"ja (fysieke service)"| Servo
+    Servo -->|"alleen doelhoeken"| Driver
     Driver --> Robot
-    Keuze -->|"nee"| Exec
-    Exec -->|"voer gepland traject uit"| Sim
+    Keuze -->|"nee (simulatiepad)"| Exec
+    Exec -->|"volledig gepland traject"| Sim
     Robot -.->|"gewrichtstoestand"| Toestand
     Sim -.->|"gewrichtstoestand"| Toestand
     Toestand -.->|"actuele gewrichtshoeken"| Berekening
@@ -53,81 +58,78 @@ flowchart TD
     Toestand -.-> RViz
 ```
 
-Lees het schema van boven naar beneden: berekenen, plannen, controleren of
-de planning geslaagd is en pas dan een uitvoeringsweg kiezen. De twee
-`Arm`-blokken zijn stappen in dezelfde Python-klasse, geen aparte modules
-die tegelijk werken. De stippellijnen tonen informatie die gebruikt of
-weergegeven wordt, niet de volgorde van de opdrachten.
+### Hoe lees je het schema?
 
-Een gewone beweging wordt eerst door de eigen IK en controles van het script
-omgezet naar doelgewrichtshoeken. Daarna vraagt het script via
-`/xarm_joint_plan` een planning. Na een geslaagde planning kiest het script
-de uitvoeringsweg op basis van **beschikbaarheid van de service**
-`/xarm/set_servo_angle`, niet rechtstreeks op basis van een gekozen modus.
-Tijdens de initiële beweging omhoog bestaat ook een codepad dat de
-planningsaanvraag overslaat.
+- **Volle pijlen (`→`):** volgorde van opdrachten en stuurgegevens (van boven naar beneden).
+- **Stippellijnen (`⇢`):** terugkoppeling en contextinformatie (actuele gewrichtshoeken, planning scene, RViz-weergave).
+- **De twee `Arm`-blokken** zijn opeenvolgende stappen binnen dezelfde Python-klasse, geen losse parallelle processen.
 
-Bij de fysieke service stuurt het script de **doelhoeken rechtstreeks** via
-`/xarm/set_servo_angle`. Het stuurt daar niet het door MoveIt geplande traject
-naartoe. Als die service niet beschikbaar is, gebruikt het
-`/xarm_exec_plan` om het geplande traject uit te voeren; dit is het
-simulatiepad dat de code beschrijft.
+### De vier fasen van een beweging
 
-**Belangrijk:** een succesvolle planning garandeert in het directe
-aansturingspad niet dat de fysieke robot het door MoveIt gecontroleerde
-traject volgt. Dit aandachtspunt staat ook in
-[`feedback.md`](main/feedback.md). Test niet op de fysieke robot zonder
-afzonderlijke veiligheidsbeoordeling.
+1. **Berekenen (eigen IK):** Het script vertaalt het doelvak naar `(x, y, z)` en berekent via de eigen inverse kinematica en limietcontroles de doelgewrichtshoeken.
+2. **Plannen (MoveIt):** Het script vraagt via `/xarm_joint_plan` aan MoveIt om een traject naar die hoeken te plannen. *(Uitzondering: tijdens de initiële beweging omhoog bestaat een codepad dat deze planningsaanvraag overslaat.)*
+3. **Uitvoeringsweg kiezen:** Na een geslaagde planning kijkt het script niet naar een expliciete modusvlag, maar naar **of de service `/xarm/set_servo_angle` beschikbaar is**:
+   - **Beschikbaar (fysieke robot):** Het script stuurt de **doelgewrichtshoeken rechtstreeks** via `/xarm/set_servo_angle` naar de xArm-driver — **niet** het door MoveIt berekende traject.
+   - **Niet beschikbaar (simulatie):** Het script voert via `/xarm_exec_plan` het door MoveIt geplande traject uit.
+4. **Terugkoppeling & visualisatie:** De actuele gewrichtshoeken komen terug via `/xarm/joint_states` (of `/joint_states`) voor zowel RViz als de volgende berekening.
 
-## Grijper en planning scene
+> **Waarschuwing (veiligheid fysieke robot):**
+> Omdat het directe pad (`/xarm/set_servo_angle`) alleen de **eindhoeken** doorstuurt, is er geen garantie dat de fysieke xArm7 hetzelfde botsingsvrije traject volgt dat MoveIt zojuist heeft gevalideerd. Zie ook [feedback.md (Commentaar 4)](main/feedback.md). Test niet op de fysieke robot zonder afzonderlijke veiligheidsbeoordeling.
+
+---
+
+## 2. Grijper en planning scene
 
 ```mermaid
 flowchart TD
     Spel["dambord_move.py<br/>pak of plaats schijf"]
     Gripper["Gripper-klasse<br/>open of sluit"]
-    Direct["/xarm/set_gripper_position<br/>indien beschikbaar"]
-    Planner["/xarm_gripper_joint_plan<br/>en /xarm_gripper_exec_plan"]
-    Actie["/xarm_gripper_traj_controller/<br/>follow_joint_trajectory"]
+    Direct["1. /xarm/set_gripper_position<br/>(directe service)"]
+    Planner["2. /xarm_gripper_joint_plan<br/>en /xarm_gripper_exec_plan"]
+    Actie["3. /xarm_gripper_traj_controller/<br/>follow_joint_trajectory"]
     Greep["Fysieke of gesimuleerde grijper"]
-    Scene["MoveIt Planning Scene<br/>schijf vastmaken of loslaten"]
+    Scene["MoveIt Planning Scene<br/>schijf virtueel vastmaken of loslaten"]
     RViz["RViz"]
 
     Spel --> Gripper
-    Gripper -->|"eerste keuze"| Direct
-    Gripper -->|"anders, indien beschikbaar"| Planner
-    Gripper -->|"anders, indien beschikbaar"| Actie
+    Gripper -->|"1e keuze"| Direct
+    Gripper -->|"fallback 1"| Planner
+    Gripper -->|"fallback 2"| Actie
     Direct --> Greep
     Planner --> Greep
     Actie --> Greep
-    Spel -->|"scene bijwerken"| Scene
+    Spel -->|"aparte update"| Scene
     Scene -.-> RViz
 ```
 
-De code probeert de drie grijperinterfaces in de getoonde volgorde. Als er
-geen gevonden wordt, wordt de aparte grijperaansturing overgeslagen. Het
-bijwerken van de planning scene is een **aparte** handeling: een virtueel
-vastgemaakte schijf bewijst op zichzelf niet dat de fysieke grijper ze vast
-heeft. Volgens de feedback rapporteerden de MoveIt-gripperservices bij een
-test succes zonder zichtbare beweging; de trajectory-action werkte bij die
-afzonderlijke test wel.
+### Terugvalvolgorde van de grijper
 
-## Opstarten
+De `Gripper`-klasse probeert de beschikbare ROS-interfaces altijd in deze vaste volgorde:
 
-[`entrypoint.sh`](brighten/entrypoint.sh) kan een planner of Servo starten,
-voor simulatie of voor een fysieke robot. Daarnaast probeert
-`dambord_move.py` zelf een bestaande planner te vinden of er een te starten.
-Het script probeert een bereikbare fysieke robot te gebruiken en valt anders
-terug op de offline planner. **Ga dus niet ervan uit dat het script altijd
-in simulatie start.**
+1. `/xarm/set_gripper_position` *(directe fysieke service)*
+2. `/xarm_gripper_joint_plan` + `/xarm_gripper_exec_plan` *(MoveIt-gripperservices)*
+3. `/xarm_gripper_traj_controller/follow_joint_trajectory` *(ROS 2 trajectory-action)*
 
-[`dambord_setup.py`](brighten/src/dambord_setup.py) kan de bordopstelling
-voorbereiden en gebruikt daarvoor onderdelen uit `dambord_move.py`. Het
-bewegingsscript kan zelf ook het bord en de schijven in de planning scene
-plaatsen.
+Als geen van deze drie beschikbaar is, wordt de aparte grijperaansturing overgeslagen.
 
-## Bekijken in VS Code
+> **Let op (twee belangrijke aandachtspunten):**
+> - **Virtueel ≠ fysiek:** Het vastmaken of loslaten van een schijf in de MoveIt Planning Scene is een **losse stap** in de software. Dat de schijf in RViz aan de grijper hangt, bewijst niet dat de echte grijper haar vasthoudt.
+> - **Bekend simulatieprobleem:** Volgens [feedback.md (Commentaar 5)](main/feedback.md) rapporteerden de MoveIt-gripperservices (optie 2) bij tests in simulatie wel succes zonder zichtbare beweging, terwijl de trajectory-action (optie 3) wél werkte.
 
-Open dit Markdown-bestand en kies **Markdown: Open Preview** via
-`Ctrl+Shift+P`, of gebruik `Ctrl+Shift+V`. De Mermaid-code wordt dan als
-blokschema weergegeven als Mermaid-ondersteuning beschikbaar is. De
-diagrammen blijven als tekst bewerkbaar in dit bestand.
+---
+
+## 3. Opstarten van planner en scripts
+
+| Bestand | Rol bij opstarten |
+| --- | --- |
+| [`entrypoint.sh`](brighten/entrypoint.sh) | Start een planner of MoveIt Servo, voor simulatie of voor de fysieke robot. |
+| [`dambord_move.py`](brighten/src/dambord_move.py) | Zoekt zelf naar een actieve planner of start er een. Kan zelf ook bord en schijven in de planning scene plaatsen. |
+| [`dambord_setup.py`](brighten/src/dambord_setup.py) | Bereidt de bordopstelling voor met behulp van onderdelen uit `dambord_move.py`. |
+
+> **Waarschuwing:** `dambord_move.py` probeert automatisch verbinding te maken met een bereikbare fysieke robot en valt pas daarna terug op de offline planner. **Ga er dus niet zomaar vanuit dat het script altijd in simulatie start.**
+
+---
+
+## Tip: diagrammen bekijken in VS Code
+
+Open dit bestand in VS Code en druk op `Ctrl+Shift+V` (of open **Markdown: Open Preview** via `Ctrl+Shift+P`). De Mermaid-blokken worden dan direct als interactieve blokschema's weergegeven, terwijl ze als gewone tekst bewerkbaar blijven.
