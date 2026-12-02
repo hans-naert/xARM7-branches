@@ -1,0 +1,20 @@
+[submodule "brighten"]
+	path = brighten
+	url = https://github.com/VIVES-ELICT-PROJECTS-26-27/XARM7.git
+	branch = brighten
+[submodule "keano"]
+	path = keano
+	url = https://github.com/VIVES-ELICT-PROJECTS-26-27/XARM7.git
+	branch = keano
+[submodule "main"]
+	path = main
+	url = https://github.com/VIVES-ELICT-PROJECTS-26-27/XARM7.git
+	branch = main
+[submodule "Senne"]
+	path = Senne
+	url = https://github.com/VIVES-ELICT-PROJECTS-26-27/XARM7.git
+	branch = Senne
+[submodule "Xbox-controller-integratie"]
+	path = Xbox-controller-integratie
+	url = https://github.com/VIVES-ELICT-PROJECTS-26-27/XARM7.git
+	branch = Xbox-controller-integratie
